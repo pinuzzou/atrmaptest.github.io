@@ -111299,11 +111299,10 @@ titleSpan.textContent = 'Time series';
 var rightBox = document.createElement('div');
 rightBox.className = 'atr-chart-controls';
 rightBox.innerHTML = `
-  <button type="button" class="atr-reset" title="Reset zoom">
+  <button type="button" class="atr-reset" title="Reset zoom" aria-label="Reset zoom">
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.9 8"/>
+      <path d="M3 3v5h5M3.4 8a7.5 7.5 0 1 1-.2 4.5M16 16l5.5 5.5"/>
     </svg>
-    Reset zoom
   </button>
   <button type="button" class="atr-download" title="Download CSV" aria-label="Download CSV">
     <svg viewBox="0 0 24 24" aria-hidden="true">
