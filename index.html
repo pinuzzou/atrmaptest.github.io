@@ -136,6 +136,11 @@
   stroke-linejoin: round;
 }
 
+/* Outline the blue series against dark holiday bands. */
+#plotly-float-chart .scatterlayer {
+  filter: drop-shadow(0 0 1px white);
+}
+
 .atr-holiday-tip {
   position: absolute;
   z-index: 2;
@@ -111483,13 +111488,12 @@ function calendarShapes(range, plotWidth) {
   if (!(span > 0) || 2 * DAY_MS * plotWidth < span) return shapes;
 
   // Paper coordinates keep partial days from extending the date axis.
-  function addBand(from, to, name) {
+  function addBand(from, to, fillcolor, name) {
     if (from >= end || to <= start) return;
     shapes.push({
       type: 'rect', layer: 'below', xref: 'paper', yref: 'paper',
       x0: Math.max(0, (from - start) / span), x1: Math.min(1, (to - start) / span),
-      y0: 0, y1: 1, line: { width: 0 }, fillcolor: name ? '#fbe0e0' : '#eeeeee',
-      name
+      y0: 0, y1: 1, line: { width: 0 }, fillcolor, name
     });
   }
 
@@ -111497,14 +111501,16 @@ function calendarShapes(range, plotWidth) {
   const daysSinceSaturday = (new Date(midnight).getUTCDay() + 1) % 7;
   const saturday = midnight - daysSinceSaturday * DAY_MS;
   for (let sat = saturday; sat < end; sat += 7 * DAY_MS) {
-    addBand(sat, sat + 2 * DAY_MS);
+    addBand(sat, sat + 2 * DAY_MS, '#eeeeee');
   }
 
   // Draw holidays last so a Saturday or Sunday holiday takes precedence.
   const lastYear = new Date(end).getUTCFullYear();
   for (let year = new Date(start).getUTCFullYear(); year <= lastYear; year++) {
     for (const [day, name] of nyHolidaysForYear(year)) {
-      addBand(day, day + DAY_MS, name);
+      const weekday = new Date(day).getUTCDay();
+      const isWeekend = weekday === 0 || weekday === 6;
+      addBand(day, day + DAY_MS, isWeekend ? '#821f30' : '#fbe0e0', name);
     }
   }
   return shapes;
@@ -111522,7 +111528,11 @@ function renderPlotly(title, x, y) {
 
   var trace = {
     x: x, y: y, mode: 'lines+markers', type: 'scatter',
-    hovertext: x.map(ts => holidayForDate(new Date(ts.slice(0, 10) + 'T00:00:00Z')) || '')
+    hovertemplate: '<b>%{x|%A, %b %-d, %Y}</b><br>%{x|%H:%M} · %{y:,.0f} veh/h%{hovertext}<extra></extra>',
+    hovertext: x.map(ts => {
+      const holiday = holidayForDate(new Date(ts.slice(0, 10) + 'T00:00:00Z'));
+      return holiday ? '<br>' + holiday : '';
+    })
   };
   var layout = {
     margin: { l: 45, r: 15, t: 10, b: 40 },
