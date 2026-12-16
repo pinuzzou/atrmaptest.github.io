@@ -58,7 +58,7 @@
 <div id="app-title-bar">
   <div class="title-main">NYC Traffic Count Explorer</div>
   <div class="title-sub">
-    Map of Automated Traffic Recorder (ATR) counts provided by <a href=https://data.cityofnewyork.us/Transportation/Automated-Traffic-Volume-Counts/7ym2-wayt/about_data>NYCDOT</a> • Data updated 2025-12-09 • UI updated 2026-01-25
+    Map of Automated Traffic Recorder (ATR) counts provided by <a href=https://data.cityofnewyork.us/Transportation/Automated-Traffic-Volume-Counts/7ym2-wayt/about_data>NYCDOT</a> • Data updated 2025-12-09 • UI updated 2026-12-15
   </div>
 </div>
     
@@ -111327,6 +111327,78 @@ document.body.appendChild(panel);
   window.addEventListener('mouseup', function() { isDown = false; });
 })(panel, header);
 
+// NYC calendar: ATR timestamps are local wall times. Use UTC arithmetic on
+// those calendar fields so browser time zones and DST never shift a date.
+const DAY_MS = 86400000;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Recurring NY public holidays and general elections:
+// https://www.nysenate.gov/legislation/laws/GCN/24
+// https://www.nysenate.gov/legislation/laws/ELN/8-100
+function nyHolidaysForYear(year) {
+  const holidays = new Map();
+  function add(month, day, name, observeSunday = true) {
+    const time = Date.UTC(year, month - 1, day);
+    holidays.set(time, name);
+    if (observeSunday && new Date(time).getUTCDay() === 0) {
+      holidays.set(time + DAY_MS, name + ' (observed)');
+    }
+  }
+
+  // Return the first matching day of the month on or after the given date.
+  function onOrAfter(month, day, weekday) {
+    const first = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    return day + (weekday - first + 7) % 7;
+  }
+
+  const SUN = 0, MON = 1, THU = 4;
+  add(1, 1, "New Year's Day");
+  add(1, onOrAfter(1, 15, MON), 'Dr. Martin Luther King, Jr. Day');
+  add(2, 12, "Lincoln's Birthday");
+  add(2, onOrAfter(2, 15, MON), "Washington's Birthday");
+  add(5, onOrAfter(5, 25, MON), 'Memorial Day');
+  add(6, onOrAfter(6, 8, SUN), 'Flag Day', false);
+  // Added in October 2020 (https://www.nysenate.gov/legislation/bills/2019/S8598).
+  if (year >= 2021) add(6, 19, 'Juneteenth');
+  add(7, 4, 'Independence Day');
+  add(9, onOrAfter(9, 1, MON), 'Labor Day');
+  add(10, onOrAfter(10, 8, MON), 'Columbus Day');
+  add(11, onOrAfter(11, 1, MON) + 1, 'Election Day');
+  add(11, 11, 'Veterans Day');
+  add(11, onOrAfter(11, 22, THU), 'Thanksgiving Day');
+  add(12, 25, 'Christmas Day');
+  return holidays;
+}
+
+function weekendShapes(range, plotWidth) {
+  // Plotly date ranges may omit midnight or use a space before the time.
+  const [start, end] = range.map(value => {
+    if (typeof value === 'number') return value;
+    const [date, time = '00:00'] = value.split(/[ T]/);
+    return Date.parse(date + 'T' + time + 'Z');
+  });
+  const span = end - start;
+  const shapes = [];
+  // Multi-year series can span hundreds of weekends. Show bands once
+  // they're at least one pixel wide, including after zooming in.
+  if (!(span > 0) || 2 * DAY_MS * plotWidth < span) return shapes;
+
+  const midnight = Math.floor(start / DAY_MS) * DAY_MS;
+  const daysSinceSaturday = (new Date(midnight).getUTCDay() + 1) % 7;
+  const saturday = midnight - daysSinceSaturday * DAY_MS;
+  for (let sat = saturday; sat < end; sat += 7 * DAY_MS) {
+    const mon = sat + 2 * DAY_MS;
+    if (mon <= start) continue;
+    // Paper coordinates keep partial weekends from extending the date axis.
+    shapes.push({
+      type: 'rect', layer: 'below', xref: 'paper', yref: 'paper',
+      x0: Math.max(0, (sat - start) / span), x1: Math.min(1, (mon - start) / span),
+      y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#eeeeee'
+    });
+  }
+  return shapes;
+}
+
 function renderPlotly(title, x, y) {
   if (!window.Plotly) {
     setTimeout(function(){ renderPlotly(title, x, y); }, 50);
@@ -111339,11 +111411,23 @@ function renderPlotly(title, x, y) {
   var trace = { x: x, y: y, mode: 'lines+markers', type: 'scatter' };
   var layout = {
     margin: { l: 45, r: 15, t: 10, b: 40 },
+    xaxis: { type: 'date' },
     yaxis: { title: { text: 'Flow (veh/h)' } },
     height: 500 - 34
   };
 
-  Plotly.newPlot(chartDiv, [trace], layout, {displayModeBar: false, responsive: true});
+  Plotly.newPlot(chartDiv, [trace], layout, {displayModeBar: false, responsive: true}).then(function(graph) {
+    if (!x.length) return;
+    function shadeWeekends() {
+      const width = graph.clientWidth - layout.margin.l - layout.margin.r;
+      const shapes = weekendShapes(graph.layout.xaxis.range, width);
+      if (shapes.length || graph.layout.shapes?.length) Plotly.relayout(graph, { shapes });
+    }
+    shadeWeekends();
+    graph.on('plotly_relayout', function(changes) {
+      if (Object.keys(changes).some(key => key.startsWith('xaxis.'))) shadeWeekends();
+    });
+  });
 }
 
 var currentAtrId = null;
@@ -111383,19 +111467,24 @@ function buildCsvForAtr(atrId) {
   var rec = db[atrId];
   if (!rec) return null;
 
-  // Long format: atr_id,title,timestamp,flow (veh/h)
   var lines = [];
-  lines.push("atr_id,title,direction,timestamp,flow (veh/h)");
+  lines.push("atr_id,title,direction,timestamp,flow (veh/h),day of week,holiday");
 
   var title = (rec.title || "").replace(/"/g, '""'); // CSV quote escape
   var direction = (rec.direction || "").replace(/"/g, '""'); // CSV quote escape
   var x = rec.x || [];
   var y = rec.y || [];
 
+  const calendars = new Map();
   for (var i = 0; i < Math.min(x.length, y.length); i++) {
     var ts = String(x[i]).replace(/"/g, '""');
     var val = y[i];
-    lines.push(`"${atrId}","${title}","${direction}","${ts}",${val}`);
+    const date = new Date(ts.slice(0, 10) + 'T00:00:00Z');
+    const year = date.getUTCFullYear();
+    if (!calendars.has(year)) calendars.set(year, nyHolidaysForYear(year));
+    const weekday = WEEKDAYS[date.getUTCDay()];
+    const holiday = calendars.get(year).get(date.getTime()) || 'none';
+    lines.push(`"${atrId}","${title}","${direction}","${ts}",${val},"${weekday}","${holiday}"`);
   }
 
   return { title: rec.title || ("ATR " + atrId), csv: lines.join("\n") };
