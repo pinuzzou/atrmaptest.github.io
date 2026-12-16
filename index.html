@@ -91,6 +91,51 @@
   color: #555;
 }
 
+/* Traffic chart controls */
+.atr-chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.atr-chart-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: 1px solid #c7cdd2;
+  border-radius: 5px;
+  color: #243442;
+  background: #fff;
+  font: 600 12px Arial, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.atr-chart-controls .atr-close {
+  background: transparent;
+  border-color: transparent;
+}
+.atr-chart-controls button:hover {
+  background: #e4edf6;
+  border-color: #97b2cc;
+}
+.atr-chart-controls button:focus-visible {
+  outline: 2px solid #176ba7;
+  outline-offset: 1px;
+}
+.atr-chart-controls svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* Push Leaflet map content down so it’s not hidden */
 .leaflet-container {
   padding-top: 64px;
@@ -111234,51 +111279,49 @@ panel.style.borderRadius = '10px';
 panel.style.boxShadow = '0 6px 20px rgba(0,0,0,0.25)';
 panel.style.zIndex = 99999;
 panel.style.display = 'none';
+panel.style.gridTemplateRows = 'auto minmax(0, 1fr)';
 panel.style.overflow = 'hidden';
 
-// Header + close
+// Keep the station title readable when it wraps beside the controls.
 var header = document.createElement('div');
-header.style.height = '34px';
+header.style.gap = '8px';
 header.style.cursor = 'move';
 header.style.display = 'flex';
 header.style.alignItems = 'center';
 header.style.justifyContent = 'space-between';
-header.style.padding = '0 10px';
+header.style.padding = '4px 6px 4px 10px';
 header.style.background = 'rgba(0,0,0,0.06)';
-header.style.font = '600 13px Arial, sans-serif';
+header.style.font = '600 13px/1.15 Arial, sans-serif';
 
 var titleSpan = document.createElement('div');
 titleSpan.textContent = 'Time series';
 
-var closeBtn = document.createElement('button');
-closeBtn.textContent = 'X';
-closeBtn.style.border = 'none';
-closeBtn.style.background = 'transparent';
-closeBtn.style.cursor = 'pointer';
-closeBtn.style.font = '600 14px Arial, sans-serif';
-closeBtn.onclick = function() {
+var rightBox = document.createElement('div');
+rightBox.className = 'atr-chart-controls';
+rightBox.innerHTML = `
+  <button type="button" class="atr-reset" title="Reset zoom">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 4v6h6M3.5 10a9 9 0 1 1 1.9 8"/>
+    </svg>
+    Reset zoom
+  </button>
+  <button type="button" class="atr-download" title="Download CSV" aria-label="Download CSV">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+    </svg>
+  </button>
+  <button type="button" class="atr-close" title="Close chart" aria-label="Close chart">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+  </button>`;
+
+var downloadBtn = rightBox.querySelector('.atr-download');
+rightBox.querySelector('.atr-reset').onclick = function() {
+  if (chartDiv.layout) Plotly.relayout(chartDiv, { 'xaxis.autorange': true });
+};
+rightBox.querySelector('.atr-close').onclick = function() {
   panel.style.display = 'none';
   if (window.Plotly) Plotly.purge(chartDiv);
 };
-                                  
-var downloadBtn = document.createElement('button');
-downloadBtn.textContent = 'Download CSV';
-downloadBtn.style.border = '1px solid rgba(0,0,0,0.25)';
-downloadBtn.style.background = 'white';
-downloadBtn.style.cursor = 'pointer';
-downloadBtn.style.font = '600 12px Arial, sans-serif';
-downloadBtn.style.padding = '4px 8px';
-downloadBtn.style.borderRadius = '6px';
-downloadBtn.style.marginRight = '8px';
-downloadBtn.style.whiteSpace = 'nowrap';
-
-
-var rightBox = document.createElement('div');
-rightBox.style.display = 'flex';
-rightBox.style.alignItems = 'center';
-
-rightBox.appendChild(downloadBtn);
-rightBox.appendChild(closeBtn);
 
 header.appendChild(titleSpan);
 header.appendChild(rightBox);
@@ -111288,7 +111331,7 @@ header.appendChild(rightBox);
 var chartDiv = document.createElement('div');
 chartDiv.id = 'plotly-float-chart';
 chartDiv.style.width = '100%';
-chartDiv.style.height = 'calc(100% - ' + header.style.height + ')';
+chartDiv.style.height = '100%';
 
 panel.appendChild(header);
 panel.appendChild(chartDiv);
@@ -111308,6 +111351,7 @@ document.body.appendChild(panel);
   }
 
   handle.addEventListener('mousedown', function(e) {
+    if (e.target.closest('button')) return;
     isDown = true;
     toTopLeftPositioning();
     startX = e.clientX;
@@ -111407,13 +111451,18 @@ function renderPlotly(title, x, y) {
   }
 
   titleSpan.textContent = title || 'Time series';
-  panel.style.display = 'block';
+  panel.style.display = 'grid';
 
   var trace = { x: x, y: y, mode: 'lines+markers', type: 'scatter' };
   var layout = {
     margin: { l: 45, r: 15, t: 10, b: 40 },
     xaxis: { type: 'date' },
-    yaxis: { title: { text: 'Flow (veh/h)' } }
+    yaxis: {
+      title: { text: 'Flow (veh/h)' },
+      fixedrange: true,
+      rangemode: 'tozero',
+      autorangeoptions: { minallowed: 0 }
+    }
   };
 
   Plotly.newPlot(chartDiv, [trace], layout, {displayModeBar: false, responsive: true}).then(function(graph) {
@@ -111468,7 +111517,7 @@ function buildCsvForAtr(atrId) {
   if (!rec) return null;
 
   var lines = [];
-  lines.push("atr_id,title,direction,timestamp,flow (veh/h),day of week,holiday");
+  lines.push("atr_id,title,direction,timestamp,flow (veh/h),day of week,holiday,date,time");
 
   var title = (rec.title || "").replace(/"/g, '""'); // CSV quote escape
   var direction = (rec.direction || "").replace(/"/g, '""'); // CSV quote escape
@@ -111479,12 +111528,14 @@ function buildCsvForAtr(atrId) {
   for (var i = 0; i < Math.min(x.length, y.length); i++) {
     var ts = String(x[i]).replace(/"/g, '""');
     var val = y[i];
-    const date = new Date(ts.slice(0, 10) + 'T00:00:00Z');
+    const dateText = ts.slice(0, 10);
+    const timeText = ts.slice(11, 16);
+    const date = new Date(dateText + 'T00:00:00Z');
     const year = date.getUTCFullYear();
     if (!calendars.has(year)) calendars.set(year, nyHolidaysForYear(year));
     const weekday = WEEKDAYS[date.getUTCDay()];
     const holiday = calendars.get(year).get(date.getTime()) || 'none';
-    lines.push(`"${atrId}","${title}","${direction}","${ts}",${val},"${weekday}","${holiday}"`);
+    lines.push(`"${atrId}","${title}","${direction}","${ts}",${val},"${weekday}","${holiday}","${dateText}","${timeText}"`);
   }
 
   return { title: rec.title || ("ATR " + atrId), csv: lines.join("\n") };
