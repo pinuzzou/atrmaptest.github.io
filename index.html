@@ -58,7 +58,7 @@
 <div id="app-title-bar">
   <div class="title-main">NYC Traffic Count Explorer</div>
   <div class="title-sub">
-    Map of Automated Traffic Recorder (ATR) counts provided by <a href=https://data.cityofnewyork.us/Transportation/Automated-Traffic-Volume-Counts/7ym2-wayt/about_data>NYCDOT</a> • Data updated 2025-12-09 • UI updated 2026-12-15
+    Map of Automated Traffic Recorder (ATR) counts provided by <a href=https://data.cityofnewyork.us/Transportation/Automated-Traffic-Volume-Counts/7ym2-wayt/about_data>NYCDOT</a> • Data updated 2025-12-09 • UI updated 2026-12-16
   </div>
 </div>
     
@@ -111270,6 +111270,7 @@ downloadBtn.style.font = '600 12px Arial, sans-serif';
 downloadBtn.style.padding = '4px 8px';
 downloadBtn.style.borderRadius = '6px';
 downloadBtn.style.marginRight = '8px';
+downloadBtn.style.whiteSpace = 'nowrap';
 
 
 var rightBox = document.createElement('div');
@@ -111287,7 +111288,7 @@ header.appendChild(rightBox);
 var chartDiv = document.createElement('div');
 chartDiv.id = 'plotly-float-chart';
 chartDiv.style.width = '100%';
-chartDiv.style.height = (280 - 34) + 'px';
+chartDiv.style.height = 'calc(100% - ' + header.style.height + ')';
 
 panel.appendChild(header);
 panel.appendChild(chartDiv);
@@ -111412,8 +111413,7 @@ function renderPlotly(title, x, y) {
   var layout = {
     margin: { l: 45, r: 15, t: 10, b: 40 },
     xaxis: { type: 'date' },
-    yaxis: { title: { text: 'Flow (veh/h)' } },
-    height: 500 - 34
+    yaxis: { title: { text: 'Flow (veh/h)' } }
   };
 
   Plotly.newPlot(chartDiv, [trace], layout, {displayModeBar: false, responsive: true}).then(function(graph) {
