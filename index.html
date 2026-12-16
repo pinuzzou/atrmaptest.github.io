@@ -136,6 +136,20 @@
   stroke-linejoin: round;
 }
 
+.atr-holiday-tip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border: 1px solid #e9a3a3;
+  border-radius: 5px;
+  background: #fff8f8;
+  color: #912828;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+  font: 600 12px/1.3 Arial, sans-serif;
+}
+
 /* Push Leaflet map content down so it’s not hidden */
 .leaflet-container {
   padding-top: 64px;
@@ -111319,6 +111333,7 @@ rightBox.querySelector('.atr-reset').onclick = function() {
 };
 rightBox.querySelector('.atr-close').onclick = function() {
   panel.style.display = 'none';
+  hideHolidayTip();
   if (window.Plotly) Plotly.purge(chartDiv);
 };
 
@@ -111334,7 +111349,40 @@ chartDiv.style.height = '100%';
 
 panel.appendChild(header);
 panel.appendChild(chartDiv);
+const holidayTip = document.createElement('div');
+holidayTip.className = 'atr-holiday-tip';
+holidayTip.hidden = true;
+panel.appendChild(holidayTip);
 document.body.appendChild(panel);
+
+// Plotly handles data points. Also let the entire colored band identify a
+// holiday, including intervals with no traffic reading.
+function hideHolidayTip() {
+  holidayTip.hidden = true;
+}
+
+chartDiv.addEventListener('pointerleave', hideHolidayTip);
+chartDiv.addEventListener('pointerdown', hideHolidayTip);
+chartDiv.addEventListener('pointermove', function(e) {
+  const layout = chartDiv.layout;
+  if (e.buttons || !layout?.shapes?.length) return hideHolidayTip();
+  const rect = chartDiv.getBoundingClientRect();
+  const { l, r, t, b } = layout.margin;
+  const x = (e.clientX - rect.left - l) / (rect.width - l - r);
+  const y = e.clientY - rect.top;
+  if (y < t || y >= rect.height - b) return hideHolidayTip();
+  const band = layout.shapes.find(s => s.name && x >= s.x0 && x < s.x1);
+  if (!band) return hideHolidayTip();
+
+  if (holidayTip.textContent !== band.name) holidayTip.textContent = band.name;
+  holidayTip.hidden = false;
+  const width = holidayTip.offsetWidth;
+  const left = e.clientX - rect.left - width / 2;
+  holidayTip.style.left = Math.max(6, Math.min(left, rect.width - width - 6)) + 'px';
+  const height = holidayTip.offsetHeight;
+  const top = y > t + height + 35 ? y - height - 35 : y + 35;
+  holidayTip.style.top = (chartDiv.offsetTop + top) + 'px';
+}, true);
 
 // Drag behavior
 (function enableDrag(el, handle) {
@@ -111379,7 +111427,9 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 // Recurring NY public holidays and general elections:
 // https://www.nysenate.gov/legislation/laws/GCN/24
 // https://www.nysenate.gov/legislation/laws/ELN/8-100
+const holidayCalendars = new Map();
 function nyHolidaysForYear(year) {
+  if (holidayCalendars.has(year)) return holidayCalendars.get(year);
   const holidays = new Map();
   function add(month, day, name, observeSunday = true) {
     const time = Date.UTC(year, month - 1, day);
@@ -111411,10 +111461,15 @@ function nyHolidaysForYear(year) {
   add(11, 11, 'Veterans Day');
   add(11, onOrAfter(11, 22, THU), 'Thanksgiving Day');
   add(12, 25, 'Christmas Day');
+  holidayCalendars.set(year, holidays);
   return holidays;
 }
 
-function weekendShapes(range, plotWidth) {
+function holidayForDate(date) {
+  return nyHolidaysForYear(date.getUTCFullYear()).get(date.getTime());
+}
+
+function calendarShapes(range, plotWidth) {
   // Plotly date ranges may omit midnight or use a space before the time.
   const [start, end] = range.map(value => {
     if (typeof value === 'number') return value;
@@ -111423,22 +111478,34 @@ function weekendShapes(range, plotWidth) {
   });
   const span = end - start;
   const shapes = [];
-  // Multi-year series can span hundreds of weekends. Show bands once
-  // they're at least one pixel wide, including after zooming in.
+  // Skip subpixel weekends on multi-year views. Individual points still
+  // identify holidays until the user zooms in enough to see the bands.
   if (!(span > 0) || 2 * DAY_MS * plotWidth < span) return shapes;
+
+  // Paper coordinates keep partial days from extending the date axis.
+  function addBand(from, to, name) {
+    if (from >= end || to <= start) return;
+    shapes.push({
+      type: 'rect', layer: 'below', xref: 'paper', yref: 'paper',
+      x0: Math.max(0, (from - start) / span), x1: Math.min(1, (to - start) / span),
+      y0: 0, y1: 1, line: { width: 0 }, fillcolor: name ? '#fbe0e0' : '#eeeeee',
+      name
+    });
+  }
 
   const midnight = Math.floor(start / DAY_MS) * DAY_MS;
   const daysSinceSaturday = (new Date(midnight).getUTCDay() + 1) % 7;
   const saturday = midnight - daysSinceSaturday * DAY_MS;
   for (let sat = saturday; sat < end; sat += 7 * DAY_MS) {
-    const mon = sat + 2 * DAY_MS;
-    if (mon <= start) continue;
-    // Paper coordinates keep partial weekends from extending the date axis.
-    shapes.push({
-      type: 'rect', layer: 'below', xref: 'paper', yref: 'paper',
-      x0: Math.max(0, (sat - start) / span), x1: Math.min(1, (mon - start) / span),
-      y0: 0, y1: 1, line: { width: 0 }, fillcolor: '#eeeeee'
-    });
+    addBand(sat, sat + 2 * DAY_MS);
+  }
+
+  // Draw holidays last so a Saturday or Sunday holiday takes precedence.
+  const lastYear = new Date(end).getUTCFullYear();
+  for (let year = new Date(start).getUTCFullYear(); year <= lastYear; year++) {
+    for (const [day, name] of nyHolidaysForYear(year)) {
+      addBand(day, day + DAY_MS, name);
+    }
   }
   return shapes;
 }
@@ -111449,10 +111516,14 @@ function renderPlotly(title, x, y) {
     return;
   }
 
+  hideHolidayTip();
   titleSpan.textContent = title || 'Time series';
   panel.style.display = 'grid';
 
-  var trace = { x: x, y: y, mode: 'lines+markers', type: 'scatter' };
+  var trace = {
+    x: x, y: y, mode: 'lines+markers', type: 'scatter',
+    hovertext: x.map(ts => holidayForDate(new Date(ts.slice(0, 10) + 'T00:00:00Z')) || '')
+  };
   var layout = {
     margin: { l: 45, r: 15, t: 10, b: 40 },
     xaxis: { type: 'date' },
@@ -111466,14 +111537,21 @@ function renderPlotly(title, x, y) {
 
   Plotly.newPlot(chartDiv, [trace], layout, {displayModeBar: false, responsive: true}).then(function(graph) {
     if (!x.length) return;
-    function shadeWeekends() {
+    function shadeCalendar() {
+      hideHolidayTip();
+      holidayTip.style.visibility = '';
       const width = graph.clientWidth - layout.margin.l - layout.margin.r;
-      const shapes = weekendShapes(graph.layout.xaxis.range, width);
+      const shapes = calendarShapes(graph.layout.xaxis.range, width);
       if (shapes.length || graph.layout.shapes?.length) Plotly.relayout(graph, { shapes });
     }
-    shadeWeekends();
+    shadeCalendar();
+    // Avoid showing the same name twice over a Plotly point label.
+    graph.on('plotly_hover', function(event) {
+      holidayTip.style.visibility = trace.hovertext[event.points[0].pointNumber] ? 'hidden' : '';
+    });
+    graph.on('plotly_unhover', function() { holidayTip.style.visibility = ''; });
     graph.on('plotly_relayout', function(changes) {
-      if (Object.keys(changes).some(key => key.startsWith('xaxis.'))) shadeWeekends();
+      if (Object.keys(changes).some(key => key.startsWith('xaxis.'))) shadeCalendar();
     });
   });
 }
@@ -111523,17 +111601,14 @@ function buildCsvForAtr(atrId) {
   var x = rec.x || [];
   var y = rec.y || [];
 
-  const calendars = new Map();
   for (var i = 0; i < Math.min(x.length, y.length); i++) {
     var ts = String(x[i]).replace(/"/g, '""');
     var val = y[i];
     const dateText = ts.slice(0, 10);
     const timeText = ts.slice(11, 16);
     const date = new Date(dateText + 'T00:00:00Z');
-    const year = date.getUTCFullYear();
-    if (!calendars.has(year)) calendars.set(year, nyHolidaysForYear(year));
     const weekday = WEEKDAYS[date.getUTCDay()];
-    const holiday = calendars.get(year).get(date.getTime()) || 'none';
+    const holiday = holidayForDate(date) || 'none';
     lines.push(`"${atrId}","${title}","${direction}","${ts}",${val},"${weekday}","${holiday}","${dateText}","${timeText}"`);
   }
 
